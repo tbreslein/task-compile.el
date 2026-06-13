@@ -1,0 +1,12 @@
+version: '3'
+tasks:
+  test:api:
+    cmds:
+      - echo api
+  test:core:
+    cmds:
+      - echo core
+  lint:
+    desc: Run lints
+    cmds:
+      - echo lint
