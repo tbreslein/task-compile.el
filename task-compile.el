@@ -34,7 +34,7 @@
 ;; Usage:
 ;;   M-x task-compile
 ;;
-;; Repeated target selection builds up a command incrementally. Finish with
+;; Repeated target selection builds up a command incrementally.  Finish with
 ;; `[done]' or `C-c C-t d', edit the command with `[edit]' or `C-c C-t e',
 ;; or cancel with `[cancel]' or `C-c C-t c'.
 ;;
@@ -98,10 +98,10 @@ filesystem root instead."
   "Alist mapping special completion labels to handler functions.
 
 Each value should be a function of three arguments: FILE, TARGETS, and
-SELECTED. It should return an action plist like the built-in handlers do,
+SELECTED.  It should return an action plist like the built-in handlers do,
 or perform its own side effects.
 
-To add a custom entry, use `add-to-list' with a cons cell. For example:
+To add a custom entry, use `add-to-list' with a cons cell.  For example:
 
   (defun my-task-compile-copy-command (file _targets selected)
     (kill-new (task-compile--build-command file selected))
@@ -132,7 +132,7 @@ When nil, special actions remain available through the commands
 `task-compile-select-cancel'.
 
 By default, `task-compile' sets the temporary minibuffer bindings from
-`task-compile-minibuffer-special-keybindings' while reading targets. If you
+`task-compile-minibuffer-special-keybindings' while reading targets.  If you
 prefer to bind those commands globally for must-match minibuffers, you may
 instead add bindings to `minibuffer-local-must-match-map'."
   :type 'boolean)
@@ -286,7 +286,7 @@ RUNNER must be the internal symbol `make', `task', or `just'."
 (defun task-compile--process-output (program args &optional ok-statuses)
   "Run PROGRAM with ARGS and return its standard output.
 
-OK-STATUSES defaults to `(0)'. Signal a `user-error' if PROGRAM is
+OK-STATUSES defaults to `(0)'.  Signal a `user-error' if PROGRAM is
 unavailable or exits with a status not listed there."
   (unless (executable-find program)
     (user-error "Required executable not found: %s" program))
@@ -431,7 +431,7 @@ The search respects `task-compile-runner-preference'."
 (defun task-compile--prompt (file targets selected)
   "Recursively prompt for targets from FILE.
 
-TARGETS is the complete target list. SELECTED contains the targets chosen so
+TARGETS is the complete target list.  SELECTED contains the targets chosen so
 far."
   (let ((available-targets (task-compile--remaining-targets targets selected)))
     (if (and (null available-targets)
