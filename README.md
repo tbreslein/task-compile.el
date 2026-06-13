@@ -2,6 +2,8 @@
 
 `task-compile` is an Emacs command for discovering and running targets from nearby `Makefile`, `Taskfile`, and `Justfile` files.
 
+Small disclaimer: I've been using this as a small local package in my emacs config for some time, and just now decided to put this into a dedicated emacs package; hence the small commit history lol
+
 ## Features
 
 - Walks upward from the current buffer to find supported runner files
