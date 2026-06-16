@@ -27,19 +27,8 @@
 
 ;;; Commentary:
 
-;; `task-compile' provides an interactive command to discover and run
-;; targets from Makefile, Taskfile, and Justfile files found by walking
-;; upward from the current buffer's directory.
-;;
-;; Usage:
-;;   M-x task-compile
-;;
-;; Repeated target selection builds up a command incrementally.  Finish with
-;; `[done]' or `C-c C-t d', edit the command with `[edit]' or `C-c C-t e',
-;; or cancel with `[cancel]' or `C-c C-t c'.
-;;
-;; Example keybinding:
-;;   (keymap-set global-map "C-c t" #'task-compile)
+;; `task-compile' discovers Makefile, Taskfile, and Justfile targets by
+;; walking upward from the current buffer's directory.
 
 ;;; Code:
 
@@ -68,20 +57,13 @@
   :type '(repeat string))
 
 (defcustom task-compile-runner-preference
-  '("make" "task" "just")
+  '(make task just)
   "Preferred runner order for discovery and selection.
 
-Each element must be one of the strings `make', `task', or `just'.
 Only runners listed here are searched for at all."
-  :type '(repeat (choice (const "make")
-			 (const "task")
-			 (const "just"))))
-
-(defconst task-compile--runner-name-alist
-  '(("make" . make)
-    ("task" . task)
-    ("just" . just))
-  "Mapping from user-facing runner names to internal runner symbols.")
+  :type '(repeat (choice (const make)
+                         (const task)
+                         (const just))))
 
 (defcustom task-compile-home-directory
   (expand-file-name "~")
@@ -91,184 +73,11 @@ If the current buffer is not inside this directory, the search stops at
 filesystem root instead."
   :type 'directory)
 
-(defcustom task-compile-special-actions
-  '(("[done]" . task-compile-action-done)
-    ("[edit]" . task-compile-action-edit)
-    ("[cancel]" . task-compile-action-cancel))
-  "Alist mapping special completion labels to handler functions.
-
-Each value should be a function of three arguments: FILE, TARGETS, and
-SELECTED.  It should return an action plist like the built-in handlers do,
-or perform its own side effects.
-
-To add a custom entry, use `add-to-list' with a cons cell.  For example:
-
-  (defun my-task-compile-copy-command (file _targets selected)
-    (kill-new (task-compile--build-command file selected))
-    (message \"Copied task-compile command\")
-    (list :action (quote cancel)))
-
-  (add-to-list (quote task-compile-special-actions)
-               (cons \"[copy]\" (function my-task-compile-copy-command))
-               t)
-
-To add a minibuffer keybinding for that action:
-
-  (defun my-task-compile-select-copy ()
-    (interactive)
-    (task-compile--select-special-handler
-     (function my-task-compile-copy-command)))
-
-  (add-to-list (quote task-compile-minibuffer-special-keybindings)
-               (cons \"C-c C-t y\" (function my-task-compile-select-copy))
-               t)"
-  :type '(alist :key-type string :value-type function))
-
-(defcustom task-compile-list-special-actions-in-prompt t
-  "Whether to list special actions in the target `completing-read' prompt.
-
-When nil, special actions remain available through the commands
-`task-compile-select-done', `task-compile-select-edit', and
-`task-compile-select-cancel'.
-
-By default, `task-compile' sets the temporary minibuffer bindings from
-`task-compile-minibuffer-special-keybindings' while reading targets.  If you
-prefer to bind those commands globally for must-match minibuffers, you may
-instead add bindings to `minibuffer-local-must-match-map'."
-  :type 'boolean)
-
-(defcustom task-compile-minibuffer-special-keybindings
-  '(("C-c C-t d" . task-compile-select-done)
-    ("C-c C-t e" . task-compile-select-edit)
-    ("C-c C-t c" . task-compile-select-cancel))
-  "Bindings installed only while `task-compile' reads targets in the minibuffer.
-
-Set this to nil to disable the temporary `task-compile' minibuffer bindings."
-  :type '(alist :key-type string :value-type function))
-
 (defconst task-compile--edit-buffer-name "*task-compile-edit*")
+(defconst task-compile--special-actions '("[done]" "[edit]" "[cancel]"))
 
-(defvar task-compile--pending-special-handler nil
-  "Special action handler selected from the minibuffer.")
-
-(defvar task-compile--enable-minibuffer-special-keybindings nil
-  "Whether to install temporary task-compile bindings in the active minibuffer.")
-
-(defun task-compile--special-labels ()
-  "Return the configured special completion labels."
-  (mapcar #'car task-compile-special-actions))
-
-(defun task-compile--target-sort (candidates)
-  "Sort CANDIDATES with special options first."
-  (let ((special (task-compile--special-labels)))
-    (sort (copy-sequence candidates)
-          (lambda (a b)
-            (let ((pa (cl-position a special :test #'equal))
-                  (pb (cl-position b special :test #'equal)))
-              (cond
-               ((and pa pb) (< pa pb))
-               (pa t)
-               (pb nil)
-               (t (string-lessp a b))))))))
-
-(defun task-compile--target-table (targets)
-  "Return a completion table for TARGETS with special options pinned first."
-  (let ((candidates (append (task-compile--special-labels) targets)))
-    (lambda (string pred action)
-      (if (eq action 'metadata)
-          '(metadata
-            (display-sort-function . task-compile--target-sort)
-            (cycle-sort-function . identity))
-        (complete-with-action action candidates string pred)))))
-
-(defun task-compile--target-collection (targets)
-  "Return the completion collection to use for TARGETS."
-  (if task-compile-list-special-actions-in-prompt
-      (task-compile--target-table targets)
-    targets))
-
-(defun task-compile--minibuffer-setup ()
-  "Install task-compile-specific minibuffer bindings in the current minibuffer."
-  (when task-compile--enable-minibuffer-special-keybindings
-    (let ((map (make-sparse-keymap)))
-      (dolist (binding task-compile-minibuffer-special-keybindings)
-        (keymap-set map (car binding) (cdr binding)))
-      (use-local-map (make-composed-keymap map (current-local-map))))))
-
-(defun task-compile--select-special-handler (handler)
-  "Select special action HANDLER from the active task-compile minibuffer."
-  (unless (minibufferp (current-buffer))
-    (user-error "This command can only be used from a task-compile minibuffer"))
-  (setq task-compile--pending-special-handler handler)
-  (exit-minibuffer))
-
-(defun task-compile-select-done ()
-  "Finish target selection from the task-compile minibuffer."
-  (interactive)
-  (task-compile--select-special-handler #'task-compile-action-done))
-
-(defun task-compile-select-edit ()
-  "Edit the current task-compile command from the minibuffer."
-  (interactive)
-  (task-compile--select-special-handler #'task-compile-action-edit))
-
-(defun task-compile-select-cancel ()
-  "Cancel task-compile target selection from the minibuffer."
-  (interactive)
-  (task-compile--select-special-handler #'task-compile-action-cancel))
-
-(defun task-compile-action-done (_file _targets selected)
-  "Finish selection and compile SELECTED targets."
-  (list :action 'done :targets selected))
-
-(defun task-compile-action-edit (file _targets selected)
-  "Open an editable command buffer for FILE and SELECTED targets."
-  (task-compile--edit-buffer file selected)
-  '(:action edit))
-
-(defun task-compile-action-cancel (_file _targets _selected)
-  "Cancel task selection."
-  '(:action cancel))
-
-(defun task-compile--runner-symbol (runner)
-  "Return the internal symbol for RUNNER.
-
-RUNNER may be a string from `task-compile-runner-preference' or an
-internal runner symbol."
-  (pcase runner
-    ((or 'make 'task 'just) runner)
-    ((pred stringp)
-     (or (cdr (assoc runner task-compile--runner-name-alist))
-         (error "Invalid task-compile runner preference: %S" runner)))
-    (_ (error "Invalid task-compile runner: %S" runner))))
-
-(defun task-compile--runner-name (runner)
-  "Return the user-facing name string for RUNNER."
-  (symbol-name (task-compile--runner-symbol runner)))
-
-(defun task-compile--runner-program (runner)
-  "Return the external program name for RUNNER."
-  (task-compile--runner-name runner))
-
-(defun task-compile--preferred-runners ()
-  "Return preferred runner symbols in configured order."
-  (mapcar #'task-compile--runner-symbol task-compile-runner-preference))
-
-(defun task-compile--runner-names (runner)
-  "Return recognized file names for RUNNER.
-
-RUNNER must be the internal symbol `make', `task', or `just'."
-  (pcase (task-compile--runner-symbol runner)
-    ('make task-compile-makefile-names)
-    ('task task-compile-taskfile-names)
-    ('just task-compile-justfile-names)))
-
-(defun task-compile--all-names ()
-  "Return recognized runner file names in preferred order."
-  (apply #'append
-         (mapcar (lambda (runner)
-                   (copy-sequence (task-compile--runner-names runner)))
-		 (task-compile--preferred-runners))))
+(defvar task-compile--pending-special-action nil
+  "Special action selected from the minibuffer.")
 
 (defun task-compile--file-type (file)
   "Return the runner type symbol for FILE: `make', `task', or `just'."
@@ -279,9 +88,13 @@ RUNNER must be the internal symbol `make', `task', or `just'."
      ((member name task-compile-justfile-names) 'just)
      (t (error "Unrecognized task-compile file: %s" file)))))
 
-(defun task-compile--file-type-label (file)
-  "Return a human-readable label for FILE's runner type."
-  (task-compile--runner-name (task-compile--file-type file)))
+(defun task-compile--parent-directory (dir)
+  "Return the parent directory of DIR, or nil at filesystem root."
+  (let ((parent (file-name-directory (directory-file-name dir))))
+    (unless (or (null parent)
+                (string= (directory-file-name dir)
+                         (directory-file-name parent)))
+      parent)))
 
 (defun task-compile--process-output (program args &optional ok-statuses)
   "Run PROGRAM with ARGS and return its standard output.
@@ -298,30 +111,75 @@ unavailable or exits with a status not listed there."
                       status program (string-join args " ")))
         (buffer-string)))))
 
-(defun task-compile--parent-directory (dir)
-  "Return the parent directory of DIR, or nil at filesystem root."
-  (let ((parent (file-name-directory (directory-file-name dir))))
-    (unless (or (null parent)
-                (string= (directory-file-name dir)
-                         (directory-file-name parent)))
-      parent)))
+(defun task-compile--select-special-action (action)
+  "Select special ACTION from the active task-compile minibuffer."
+  (unless (minibufferp (current-buffer))
+    (user-error "This command can only be used from a task-compile minibuffer"))
+  (setq task-compile--pending-special-action action)
+  (exit-minibuffer))
+
+(defun task-compile-select-done ()
+  "Finish target selection from the task-compile minibuffer."
+  (interactive)
+  (task-compile--select-special-action 'done))
+
+(defun task-compile-select-edit ()
+  "Edit the current task-compile command from the minibuffer."
+  (interactive)
+  (task-compile--select-special-action 'edit))
+
+(defun task-compile-select-cancel ()
+  "Cancel task-compile target selection from the minibuffer."
+  (interactive)
+  (task-compile--select-special-action 'cancel))
+
+(defun task-compile-action-done (_file _targets selected)
+  "Finish selection and compile SELECTED targets."
+  (list :action 'done :targets selected))
+
+(defun task-compile-action-edit (file _targets selected)
+  "Open an editable command buffer for FILE and SELECTED targets."
+  (task-compile--edit-buffer file selected)
+  '(:action edit))
+
+(defun task-compile-action-cancel (_file _targets _selected)
+  "Cancel task selection."
+  '(:action cancel))
+
+(defun task-compile--minibuffer-setup ()
+  "Install task-compile-specific minibuffer bindings in the current minibuffer."
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c C-t d") #'task-compile-select-done)
+    (define-key map (kbd "C-c C-t e") #'task-compile-select-edit)
+    (define-key map (kbd "C-c C-t c") #'task-compile-select-cancel)
+    (use-local-map (make-composed-keymap map (current-local-map)))))
+
+(defun task-compile--special-action (choice)
+  "Return the special action symbol for CHOICE, or nil."
+  (pcase choice
+    ("[done]" 'done)
+    ("[edit]" 'edit)
+    ("[cancel]" 'cancel)))
 
 (defun task-compile--discover-files ()
-  "Find configured runner files from the current buffer's directory upward.
-
-The search respects `task-compile-runner-preference'."
+  "Find configured runner files from the current buffer's directory upward."
   (unless (buffer-file-name)
     (user-error "Current buffer is not visiting a file"))
   (let ((dir (file-name-directory (buffer-file-name)))
-        (home (directory-file-name task-compile-home-directory))
+        (home (directory-file-name (expand-file-name task-compile-home-directory)))
         files)
     (while dir
       (let ((entries (condition-case nil
                          (directory-files dir nil nil t)
                        (file-error nil))))
-        (dolist (name (task-compile--all-names))
-          (when (member name entries)
-            (cl-pushnew (expand-file-name name dir) files :test #'string=))))
+        (dolist (runner task-compile-runner-preference)
+          (dolist (name (pcase runner
+                          ((or 'make "make") task-compile-makefile-names)
+                          ((or 'task "task") task-compile-taskfile-names)
+                          ((or 'just "just") task-compile-justfile-names)
+                          (_ (error "Invalid task-compile runner: %S" runner))))
+            (when (member name entries)
+              (cl-pushnew (expand-file-name name dir) files :test #'string=)))))
       (setq dir (if (string= (directory-file-name dir) home)
                     nil
                   (task-compile--parent-directory dir))))
@@ -333,7 +191,7 @@ The search respects `task-compile-runner-preference'."
       (car files)
     (let* ((choices (mapcar (lambda (file)
                               (cons (format "%s: %s"
-                                            (task-compile--file-type-label file)
+                                            (symbol-name (task-compile--file-type file))
                                             (file-relative-name file task-compile-home-directory))
                                     file))
                             files))
@@ -343,26 +201,28 @@ The search respects `task-compile-runner-preference'."
 (defun task-compile--make-targets (file)
   "Return Makefile targets from FILE."
   (let ((output (task-compile--process-output
-                 (task-compile--runner-program 'make)
+                 "make"
                  (list "-pqrR" "-f" file)
                  '(0 1)))
-        targets)
+        targets
+        (file-name (file-name-nondirectory file)))
     (with-temp-buffer
       (insert output)
       (goto-char (point-min))
       (while (re-search-forward
-              "^\\([a-zA-Z0-9_.@%-][^$#/: 	=]*\\):\\([^=]\\|$\\)"
+              "^\\([a-zA-Z0-9_.@%/-][^$#:= \t]*\\):\\(?:[[:space:]]\\|$\\)"
               nil t)
         (let ((target (match-string 1)))
           (unless (or (string-prefix-p "." target)
-                      (member target '("Makefile" "makefile" "GNUmakefile")))
+                      (string= target file-name)
+                      (string= target file))
             (push target targets)))))
     (sort (delete-dups (nreverse targets)) #'string<)))
 
 (defun task-compile--task-targets (file)
   "Return Taskfile task names from FILE."
   (let ((output (task-compile--process-output
-                 (task-compile--runner-program 'task)
+                 "task"
                  (list "--list-all" "--taskfile" file)))
         targets)
     (with-temp-buffer
@@ -375,7 +235,7 @@ The search respects `task-compile-runner-preference'."
 (defun task-compile--just-targets (file)
   "Return Justfile recipe names from FILE."
   (let ((output (task-compile--process-output
-                 (task-compile--runner-program 'just)
+                 "just"
                  (list "--list" "--justfile" file)))
         targets)
     (with-temp-buffer
@@ -407,54 +267,44 @@ The search respects `task-compile-runner-preference'."
          (args (mapconcat #'shell-quote-argument targets " "))
          (base-command
           (pcase (task-compile--file-type file)
-            ('make
-             (format "make -C %s -f %s"
-                     (shell-quote-argument dir)
-                     (shell-quote-argument name)))
-            ('task (format "%s -t %s"
-                           (task-compile--runner-program 'task)
+            ('make (format "make -C %s -f %s"
+                           (shell-quote-argument dir)
+                           (shell-quote-argument name)))
+            ('task (format "task -t %s"
                            (shell-quote-argument file)))
-            ('just (format "%s -f %s"
-                           (task-compile--runner-program 'just)
+            ('just (format "just -f %s"
                            (shell-quote-argument file)))))
          (full-command (if (string-empty-p args)
                            base-command
                          (format "%s %s" base-command args))))
     full-command))
 
-(defun task-compile--remaining-targets (targets selected)
-  "Return TARGETS with any SELECTED entries removed."
-  (cl-remove-if (lambda (target)
-                  (member target selected))
-		targets))
-
 (defun task-compile--prompt (file targets selected)
   "Recursively prompt for targets from FILE.
 
 TARGETS is the complete target list.  SELECTED contains the targets chosen so
 far."
-  (let ((available-targets (task-compile--remaining-targets targets selected)))
-    (if (and (null available-targets)
-             (not task-compile-list-special-actions-in-prompt))
-        (task-compile-action-done file targets selected)
-      (let* ((task-compile--pending-special-handler nil)
-             (task-compile--enable-minibuffer-special-keybindings t)
-             (choice (minibuffer-with-setup-hook
-                         #'task-compile--minibuffer-setup
-                       (completing-read
-                        (if selected
-                            (format "Target (selected: %s): "
-                                    (mapconcat #'identity selected ", "))
-                          "Target: ")
-                        (task-compile--target-collection available-targets)
-                        nil t)))
-             (handler (or task-compile--pending-special-handler
-                          (cdr (assoc choice task-compile-special-actions)))))
-        (cond
-         (handler (funcall handler file targets selected))
-         ((member choice available-targets)
-          (task-compile--prompt file targets (append selected (list choice))))
-         (t (error "Unknown task-compile choice: %s" choice)))))))
+  (let ((available-targets (cl-remove-if (lambda (target)
+                                           (member target selected))
+                                         targets))
+        (task-compile--pending-special-action nil))
+    (let ((choice (minibuffer-with-setup-hook
+                     #'task-compile--minibuffer-setup
+                   (completing-read
+                    (if selected
+                        (format "Target (selected: %s): "
+                                (mapconcat #'identity selected ", "))
+                      "Target: ")
+                    (append task-compile--special-actions available-targets)
+                    nil t))))
+      (pcase (or task-compile--pending-special-action
+                 (task-compile--special-action choice))
+        ('done (task-compile-action-done file targets selected))
+        ('edit (task-compile-action-edit file targets selected))
+        ('cancel (task-compile-action-cancel file targets selected))
+        (_ (if (member choice available-targets)
+               (task-compile--prompt file targets (append selected (list choice)))
+             (error "Unknown task-compile choice: %s" choice)))))))
 
 (defun task-compile--edit-buffer (file selected)
   "Open a temporary `sh-mode' buffer to edit the command for FILE and SELECTED."
@@ -492,10 +342,7 @@ far."
 
 ;;;###autoload
 (defun task-compile ()
-  "Interactively choose a runner file and one or more targets, then run them.
-
-Target selection continues until you choose a special action such as done,
-edit, or cancel."
+  "Interactively choose a runner file and one or more targets, then run them."
   (interactive)
   (unless (buffer-file-name)
     (user-error "Current buffer is not visiting a file"))

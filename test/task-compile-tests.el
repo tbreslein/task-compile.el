@@ -40,26 +40,10 @@
 (ert-deftest task-compile-discover-files-respects-runner-preference ()
   (task-compile-test-with-fixture-buffer
     (let ((task-compile-home-directory task-compile-test--fixture-dir)
-          (task-compile-runner-preference '("just" "make")))
+          (task-compile-runner-preference '(just make)))
       (should (equal (task-compile--discover-files)
                      (mapcar #'task-compile-test--fixture
                              '("Justfile" "Makefile")))))))
-
-(ert-deftest task-compile-target-sort ()
-  (should (equal (task-compile--target-sort
-                  '("build" "[cancel]" "test" "[done]" "[edit]"))
-                 '("[done]" "[edit]" "[cancel]" "build" "test"))))
-
-(ert-deftest task-compile-remaining-targets ()
-  (should (equal (task-compile--remaining-targets
-                  '("build" "test" "clean")
-                  '("test"))
-                 '("build" "clean"))))
-
-(ert-deftest task-compile-hidden-special-actions ()
-  (let ((task-compile-list-special-actions-in-prompt nil))
-    (should (equal (task-compile--target-collection '("a" "b"))
-                   '("a" "b")))))
 
 (ert-deftest task-compile-make-targets ()
   (unless (executable-find "make")
